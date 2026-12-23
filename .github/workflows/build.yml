@@ -1,0 +1,51 @@
+name: Build plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write          # lets the build publish a Release with the plugin file
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel --target LowLock_VST3
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp -R "build/LowLock_artefacts/Release/VST3/Low Lock.vst3" dist/
+          codesign --force --deep -s - "dist/Low Lock.vst3"
+          ARCHS=$(lipo -archs "dist/Low Lock.vst3/Contents/MacOS/Low Lock")
+          echo "Architectures: $ARCHS"
+          case "$ARCHS" in
+            *x86_64*arm64*|*arm64*x86_64*) echo "Universal build OK" ;;
+            *) echo "NOT UNIVERSAL - stopping here"; exit 1 ;;
+          esac
+          mkdir -p upload
+          ditto -c -k --keepParent "dist/Low Lock.vst3" upload/LowLock-VST3-mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LowLock-macOS
+          path: upload
+
+      # Backup delivery: the same zip as a GitHub Release (Code tab > Releases)
+      - name: Publish release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" upload/LowLock-VST3-mac.zip --repo "${{ github.repository }}" \
+            --title "Low Lock build ${{ github.run_number }}" \
+            --notes "Mac build (Apple Silicon + Intel). Download LowLock-VST3-mac.zip."
